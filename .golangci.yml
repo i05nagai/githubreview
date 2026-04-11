@@ -1,0 +1,34 @@
+linters:
+  enable:
+    - errcheck      # unchecked errors
+    - govet         # go vet checks
+    - staticcheck   # static analysis (SA*, S1*)
+    - gosimple      # simplification suggestions
+    - ineffassign   # unused assignments
+    - unused        # unused code
+    - gosec         # security issues
+    - revive        # general style and correctness
+    - gofmt         # formatting
+    - goimports     # import ordering
+    - misspell      # spelling mistakes in comments/strings
+    - noctx         # http requests without context
+    - bodyclose     # http response body not closed
+
+linters-settings:
+  gosec:
+    excludes:
+      - G304 # file path from variable — intentional (user-supplied checkstyle file)
+
+  revive:
+    rules:
+      - name: exported
+        arguments:
+          - disableStutteringCheck
+
+issues:
+  exclude-rules:
+    # Test files: allow unchecked errors and security warnings on test helpers.
+    - path: _test\.go
+      linters:
+        - errcheck
+        - gosec
