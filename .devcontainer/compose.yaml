@@ -1,0 +1,21 @@
+services:
+  main:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    command: "sleep infinity"
+    volumes:
+      - ..:/workspace:cached
+      - gobuildcache:/root/.cache/go-build
+      - goplscache:/root/.cache/gopls
+      - gomodcache:/go/pkg/mod
+      - gh-config:/root/vscode/.config/gh
+      - claude-config:/root/.claude
+    working_dir: /workspace
+
+volumes:
+  gobuildcache:
+  goplscache:
+  gomodcache:
+  gh-config:
+  claude-config:
