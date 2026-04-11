@@ -1,3 +1,4 @@
 githubreview
+bin/
 *.code-workspace
 .claude/*.local.json

@@ -1,0 +1,35 @@
+name: Checkstyle Review
+
+on:
+  pull_request:
+
+jobs:
+  checkstyle-review:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # -----------------------------------------------------------------------
+      # Replace this step with whatever tool generates your checkstyle report.
+      # The step must write a checkstyle-format XML file before the next step.
+      # -----------------------------------------------------------------------
+      - name: Run checkstyle
+        run: |
+          # Examples:
+          #   Java/Maven : mvn checkstyle:check
+          #   Go/staticcheck: staticcheck -f checkstyle ./... > checkstyle-result.xml
+          #   Python/pylint : pylint --output-format=parseable src/ | checkstyle-adapter
+          echo "Add your checkstyle command here"
+
+      - name: Post review comments
+        uses: ./
+        with:
+          checkstyle-file: checkstyle-result.xml
+          pull-request-number: ${{ github.event.pull_request.number }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          # Strip the workspace prefix so checkstyle absolute paths match
+          # the relative paths the GitHub API returns.
+          strip-prefix: ${{ github.workspace }}/
