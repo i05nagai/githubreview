@@ -7,6 +7,7 @@ jobs:
   checkstyle-review:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: write
 
     steps:
@@ -24,6 +25,8 @@ jobs:
           #   Python/pylint : pylint --output-format=parseable src/ | checkstyle-adapter
           echo "Add your checkstyle command here"
 
+      # Note: uses: ./ only works within this repository itself.
+      # External callers should use: uses: i05nagai/githubreview@v1
       - name: Post review comments
         uses: ./
         with:

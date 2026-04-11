@@ -1,10 +1,14 @@
 package checkstyle
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
 	"io"
 )
+
+// maxInputSize caps the checkstyle file size to prevent memory exhaustion.
+const maxInputSize = 50 << 20 // 50 MB
 
 // Violation represents a single checkstyle error entry.
 type Violation struct {
@@ -35,13 +39,42 @@ type xmlError struct {
 }
 
 // Parse reads a checkstyle XML from r and returns all violations.
+// DOCTYPE declarations are rejected as a defence-in-depth measure.
 func Parse(r io.Reader) ([]Violation, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxInputSize))
+	if err != nil {
+		return nil, fmt.Errorf("read checkstyle: %w", err)
+	}
+
+	// First pass: reject DOCTYPE/ENTITY directives.
+	// Go's encoding/xml does not resolve external entities, but we reject them
+	// proactively to prevent entity-expansion attacks and future regressions.
+	pre := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := pre.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("parse checkstyle XML: %w", err)
+		}
+		if _, ok := tok.(xml.Directive); ok {
+			return nil, fmt.Errorf("parse checkstyle XML: DOCTYPE declarations are not permitted")
+		}
+	}
+
+	// Second pass: decode into struct.
 	var cs xmlCheckstyle
-	if err := xml.NewDecoder(r).Decode(&cs); err != nil {
+	if err := xml.NewDecoder(bytes.NewReader(data)).Decode(&cs); err != nil {
 		return nil, fmt.Errorf("parse checkstyle XML: %w", err)
 	}
 
-	var violations []Violation
+	// Pre-allocate based on total error count to avoid repeated slice growth.
+	total := 0
+	for _, f := range cs.Files {
+		total += len(f.Errors)
+	}
+	violations := make([]Violation, 0, total)
 	for _, f := range cs.Files {
 		for _, e := range f.Errors {
 			violations = append(violations, Violation{

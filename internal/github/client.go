@@ -2,39 +2,47 @@ package github
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
-const defaultBaseURL = "https://api.github.com"
+const (
+	defaultBaseURL    = "https://api.github.com"
+	defaultTimeout    = 30 * time.Second
+	prFilesPageSize   = 100
+	maxPaginatedPages = 100 // caps file fetch at 10,000 files
+)
 
 // Client is a minimal GitHub API client.
 type Client struct {
 	httpClient *http.Client
-	token      string
+	authHeader string // "Bearer <token>", built once in NewClient
 	baseURL    string
 }
 
-// NewClient creates a Client using the provided token. Set baseURL to override
-// the default (useful for GitHub Enterprise or tests).
+// NewClient creates a Client using the provided token.
 func NewClient(token string) *Client {
 	return &Client{
-		httpClient: &http.Client{},
-		token:      token,
+		httpClient: &http.Client{Timeout: defaultTimeout},
+		authHeader: "Bearer " + token,
 		baseURL:    defaultBaseURL,
 	}
 }
 
-// WithBaseURL overrides the API base URL (e.g. for GitHub Enterprise or tests).
+// WithBaseURL overrides the API base URL (e.g. for tests).
 func (c *Client) WithBaseURL(u string) *Client {
 	c.baseURL = u
 	return c
 }
 
 // do executes an HTTP request, sets auth/accept headers, decodes JSON into out.
-func (c *Client) do(method, url string, body any, out any) error {
+// On success the response body is streamed directly into out; on error up to
+// 512 bytes are read for the error message.
+func (c *Client) do(ctx context.Context, method, apiURL string, body any, out any) error {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -44,11 +52,11 @@ func (c *Client) do(method, url string, body any, out any) error {
 		bodyReader = bytes.NewReader(b)
 	}
 
-	req, err := http.NewRequest(method, url, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, apiURL, bodyReader)
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", c.authHeader)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if body != nil {
@@ -61,22 +69,13 @@ func (c *Client) do(method, url string, body any, out any) error {
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1 MB cap
-	if err != nil {
-		return fmt.Errorf("read response body: %w", err)
-	}
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		// Truncate large error bodies for readability.
-		msg := string(respBody)
-		if len(msg) > 512 {
-			msg = msg[:512] + "…"
-		}
-		return fmt.Errorf("GitHub API %s %s: %s — %s", method, url, resp.Status, msg)
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("GitHub API %s %s: %s — %s", method, apiURL, resp.Status, msg)
 	}
 
-	if out != nil && len(respBody) > 0 {
-		if err := json.Unmarshal(respBody, out); err != nil {
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 			return fmt.Errorf("decode response: %w", err)
 		}
 	}
@@ -84,40 +83,39 @@ func (c *Client) do(method, url string, body any, out any) error {
 }
 
 // GetPR fetches PR metadata (head SHA, number).
-func (c *Client) GetPR(owner, repo string, number int) (*PR, error) {
-	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.baseURL, owner, repo, number)
+func (c *Client) GetPR(ctx context.Context, owner, repo string, number int) (*PR, error) {
+	apiURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.baseURL, owner, repo, number)
 	var pr PR
-	if err := c.do("GET", url, nil, &pr); err != nil {
+	if err := c.do(ctx, "GET", apiURL, nil, &pr); err != nil {
 		return nil, err
 	}
 	return &pr, nil
 }
 
 // GetPRFiles fetches all changed files for a PR, following pagination.
-func (c *Client) GetPRFiles(owner, repo string, number int) ([]PRFile, error) {
-	var all []PRFile
-	page := 1
-	for {
-		url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/files?per_page=100&page=%d",
-			c.baseURL, owner, repo, number, page)
+// Returns an error if the PR exceeds maxPaginatedPages pages of files.
+func (c *Client) GetPRFiles(ctx context.Context, owner, repo string, number int) ([]PRFile, error) {
+	all := make([]PRFile, 0, prFilesPageSize)
+	for page := 1; page <= maxPaginatedPages; page++ {
+		apiURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/files?per_page=%d&page=%d",
+			c.baseURL, owner, repo, number, prFilesPageSize, page)
 		var batch []PRFile
-		if err := c.do("GET", url, nil, &batch); err != nil {
+		if err := c.do(ctx, "GET", apiURL, nil, &batch); err != nil {
 			return nil, err
 		}
 		all = append(all, batch...)
-		if len(batch) < 100 {
+		if len(batch) < prFilesPageSize {
 			break
 		}
-		page++
 	}
 	return all, nil
 }
 
 // CreateReview submits a batch PR review.
-func (c *Client) CreateReview(owner, repo string, number int, req *CreateReviewRequest) (*CreateReviewResponse, error) {
-	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/reviews", c.baseURL, owner, repo, number)
+func (c *Client) CreateReview(ctx context.Context, owner, repo string, number int, req *CreateReviewRequest) (*CreateReviewResponse, error) {
+	apiURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/reviews", c.baseURL, owner, repo, number)
 	var resp CreateReviewResponse
-	if err := c.do("POST", url, req, &resp); err != nil {
+	if err := c.do(ctx, "POST", apiURL, req, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil

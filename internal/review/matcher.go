@@ -9,6 +9,10 @@ import (
 	"githubreview/internal/github"
 )
 
+// mdReplacer escapes characters that would break Markdown table structure or
+// create unintended formatting in user-controlled strings.
+var mdReplacer = strings.NewReplacer("|", `\|`, "\n", " ", "`", "'")
+
 // Config carries everything the matcher needs to build a review.
 type Config struct {
 	StripPrefix string
@@ -32,18 +36,19 @@ func Match(cfg Config) Result {
 		validLines[f.Filename] = diff.ValidLines(f.Patch)
 	}
 
-	// Build an index: normalized checkstyle path → PR filename.
-	// We use suffix matching: if the PR filename is a suffix of the normalized
-	// checkstyle path, we consider it a match.
+	// Build an exact-match index (O(1) lookup) and keep a slice for the
+	// suffix-match fallback (handles incomplete strip-prefix values).
+	exactIndex := make(map[string]string, len(cfg.PRFiles))
 	prFilenames := make([]string, len(cfg.PRFiles))
 	for i, f := range cfg.PRFiles {
+		exactIndex[f.Filename] = f.Filename
 		prFilenames[i] = f.Filename
 	}
 
 	var result Result
 	for _, v := range cfg.Violations {
 		normalized := normalizePath(v.File, cfg.StripPrefix)
-		prFile, ok := matchFile(normalized, prFilenames)
+		prFile, ok := matchFile(normalized, exactIndex, prFilenames)
 		if !ok {
 			result.Skipped = append(result.Skipped, v)
 			continue
@@ -78,7 +83,8 @@ func BuildSkippedBody(skipped []checkstyle.Violation) string {
 	sb.WriteString("|------|------|----------|---------|\n")
 	for _, v := range skipped {
 		fmt.Fprintf(&sb, "| `%s` | %d | %s | %s |\n",
-			v.File, v.Line, v.Severity, escapeMarkdown(v.Message))
+			escapeMarkdown(v.File), v.Line,
+			escapeMarkdown(v.Severity), escapeMarkdown(v.Message))
 	}
 	return sb.String()
 }
@@ -94,17 +100,14 @@ func normalizePath(filePath, stripPrefix string) string {
 }
 
 // matchFile finds the PR filename that best matches a normalized checkstyle path.
-// It first tries an exact match, then checks if any PR filename is a suffix of
-// the checkstyle path (to handle cases where the strip-prefix is incomplete).
-func matchFile(normalizedPath string, prFilenames []string) (string, bool) {
-	// Exact match first.
-	for _, name := range prFilenames {
-		if name == normalizedPath {
-			return name, true
-		}
+// It checks the exact-match index first (O(1)), then falls back to a linear
+// suffix scan for cases where strip-prefix was not fully applied.
+func matchFile(normalizedPath string, exactIndex map[string]string, prFilenames []string) (string, bool) {
+	if name, ok := exactIndex[normalizedPath]; ok {
+		return name, true
 	}
-	// Suffix match: PR path must be a suffix of normalized checkstyle path,
-	// preceded by "/" (or being the full path).
+	// Suffix fallback: require a "/" boundary to avoid false matches
+	// (e.g. "evil-src/main.go" must not match "src/main.go").
 	for _, name := range prFilenames {
 		if strings.HasSuffix(normalizedPath, "/"+name) {
 			return name, true
@@ -117,9 +120,9 @@ func matchFile(normalizedPath string, prFilenames []string) (string, bool) {
 func formatComment(v checkstyle.Violation) string {
 	icon := severityIcon(v.Severity)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s **%s**: %s", icon, v.Severity, v.Message)
+	fmt.Fprintf(&sb, "%s **%s**: %s", icon, v.Severity, escapeMarkdown(v.Message))
 	if v.Source != "" {
-		fmt.Fprintf(&sb, "\n\n*Source: `%s`*", v.Source)
+		fmt.Fprintf(&sb, "\n\n*Source: `%s`*", escapeMarkdown(v.Source))
 	}
 	if v.Column > 0 {
 		fmt.Fprintf(&sb, "\n\n*Column: %d*", v.Column)
@@ -140,8 +143,8 @@ func severityIcon(severity string) string {
 	}
 }
 
+// escapeMarkdown escapes characters that would break Markdown table structure
+// or create unintended formatting in user-controlled strings.
 func escapeMarkdown(s string) string {
-	s = strings.ReplaceAll(s, "|", `\|`)
-	s = strings.ReplaceAll(s, "\n", " ")
-	return s
+	return mdReplacer.Replace(s)
 }

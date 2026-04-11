@@ -8,10 +8,14 @@ branding:
 
 inputs:
   checkstyle-file:
-    description: 'Path to the checkstyle XML report file'
+    description: >
+      Path to the checkstyle XML report file, relative to $GITHUB_WORKSPACE.
+      Example: checkstyle-result.xml or build/reports/checkstyle/main.xml
     required: true
   pull-request-number:
-    description: 'Pull request number to post comments on'
+    description: >
+      Pull request number to post comments on.
+      Example: ${{ github.event.pull_request.number }}
     required: true
   github-token:
     description: 'GitHub token with pull-requests: write permission'
@@ -21,9 +25,15 @@ inputs:
     description: >
       Path prefix to strip from the absolute file paths emitted by checkstyle
       before matching them against the PR file list.
-      Example: /home/runner/work/myrepo/myrepo/
+      Example: ${{ github.workspace }}/
     required: false
     default: ''
+  dry-run:
+    description: >
+      Set to "true" to print the review JSON to the workflow log instead of
+      posting it to GitHub. Useful for debugging path-matching issues.
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -43,12 +53,20 @@ runs:
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_CHECKSTYLE_FILE: ${{ inputs.checkstyle-file }}
+        INPUT_PR_NUMBER: ${{ inputs.pull-request-number }}
+        INPUT_STRIP_PREFIX: ${{ inputs.strip-prefix }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_REPOSITORY: ${{ github.repository }}
       run: |
         args=()
-        if [[ -n "${{ inputs.strip-prefix }}" ]]; then
-          args+=(--strip-prefix "${{ inputs.strip-prefix }}")
+        if [[ -n "${INPUT_STRIP_PREFIX}" ]]; then
+          args+=(--strip-prefix "${INPUT_STRIP_PREFIX}")
+        fi
+        if [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+          args+=(--dry-run)
         fi
         "${{ github.action_path }}/bin/githubreview" \
           "${args[@]}" \
-          "${{ inputs.checkstyle-file }}" \
-          "https://github.com/${{ github.repository }}/pull/${{ inputs.pull-request-number }}"
+          "${INPUT_CHECKSTYLE_FILE}" \
+          "https://github.com/${INPUT_REPOSITORY}/pull/${INPUT_PR_NUMBER}"

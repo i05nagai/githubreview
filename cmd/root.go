@@ -1,13 +1,16 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -56,6 +59,9 @@ func init() {
 }
 
 func run(_ *cobra.Command, args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	checkstyleFile := args[0]
 	prURL := args[1]
 
@@ -74,7 +80,15 @@ func run(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid PR URL: %w", err)
 	}
 
-	// Parse the checkstyle XML.
+	// Validate that the checkstyle path is a regular file before opening.
+	fi, err := os.Stat(checkstyleFile)
+	if err != nil {
+		return fmt.Errorf("stat checkstyle file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("checkstyle file must be a regular file: %s", checkstyleFile)
+	}
+
 	f, err := os.Open(checkstyleFile)
 	if err != nil {
 		return fmt.Errorf("open checkstyle file: %w", err)
@@ -83,7 +97,7 @@ func run(_ *cobra.Command, args []string) error {
 
 	violations, err := checkstyle.Parse(f)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse checkstyle file: %w", err)
 	}
 	if len(violations) == 0 {
 		fmt.Println("No violations found in checkstyle report — nothing to post.")
@@ -91,18 +105,37 @@ func run(_ *cobra.Command, args []string) error {
 	}
 	fmt.Printf("Found %d violation(s) in checkstyle report.\n", len(violations))
 
-	// Fetch PR info and changed files from GitHub.
+	// Fetch PR metadata and changed files concurrently.
 	gh := github.NewClient(token)
 
-	pr, err := gh.GetPR(owner, repo, prNumber)
-	if err != nil {
-		return fmt.Errorf("fetch PR: %w", err)
+	type prFetch struct {
+		pr  *github.PR
+		err error
+	}
+	type filesFetch struct {
+		files []github.PRFile
+		err   error
 	}
 
-	prFiles, err := gh.GetPRFiles(owner, repo, prNumber)
-	if err != nil {
-		return fmt.Errorf("fetch PR files: %w", err)
+	prCh := make(chan prFetch, 1)
+	filesCh := make(chan filesFetch, 1)
+	go func() { pr, err := gh.GetPR(ctx, owner, repo, prNumber); prCh <- prFetch{pr, err} }()
+	go func() {
+		files, err := gh.GetPRFiles(ctx, owner, repo, prNumber)
+		filesCh <- filesFetch{files, err}
+	}()
+
+	prFetched := <-prCh
+	filesFetched := <-filesCh
+	if prFetched.err != nil {
+		return fmt.Errorf("fetch PR: %w", prFetched.err)
 	}
+	if filesFetched.err != nil {
+		return fmt.Errorf("fetch PR files: %w", filesFetched.err)
+	}
+	pr := prFetched.pr
+	prFiles := filesFetched.files
+
 	fmt.Printf("PR has %d changed file(s).\n", len(prFiles))
 
 	// Match violations to diff lines.
@@ -136,7 +169,7 @@ func run(_ *cobra.Command, args []string) error {
 		return enc.Encode(reviewReq)
 	}
 
-	resp, err := gh.CreateReview(owner, repo, prNumber, reviewReq)
+	resp, err := gh.CreateReview(ctx, owner, repo, prNumber, reviewReq)
 	if err != nil {
 		return fmt.Errorf("create review: %w", err)
 	}
@@ -151,7 +184,7 @@ func parsePRURL(rawURL string) (owner, repo string, number int, err error) {
 	if err != nil {
 		return "", "", 0, err
 	}
-	if u.Host != "github.com" && !strings.HasSuffix(u.Host, ".github.com") {
+	if u.Host != "github.com" {
 		return "", "", 0, fmt.Errorf("not a github.com URL: %s", u.Host)
 	}
 
