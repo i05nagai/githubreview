@@ -181,8 +181,8 @@ func TestFormatComment(t *testing.T) {
 		absent   []string
 	}{
 		{
-			name: "error with source and column",
-			v:    checkstyle.Violation{Severity: "error", Message: "bad thing", Source: "com.check.Bad", Column: 5},
+			name:     "error with source and column",
+			v:        checkstyle.Violation{Severity: "error", Message: "bad thing", Source: "com.check.Bad", Column: 5},
 			contains: []string{":red_circle:", "**error**", "bad thing", "com.check.Bad", "5"},
 		},
 		{
@@ -202,8 +202,8 @@ func TestFormatComment(t *testing.T) {
 			contains: []string{":white_circle:", "critical"},
 		},
 		{
-			name: "markdown in message is escaped",
-			v:    checkstyle.Violation{Severity: "error", Message: "a|b\nc"},
+			name:     "markdown in message is escaped",
+			v:        checkstyle.Violation{Severity: "error", Message: "a|b\nc"},
 			contains: []string{`a\|b`, "c"},
 			absent:   []string{"a|b"},
 		},

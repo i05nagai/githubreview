@@ -27,6 +27,13 @@ RUN \
     && mkdir -p $GOPATH/bin
 
 #
+# golangci-lint
+#
+ENV GOLANGCI_LINT_VERSION=v1.64.8
+RUN curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh \
+    | sh -s -- -b /usr/local/bin ${GOLANGCI_LINT_VERSION}
+
+#
 # utils
 #
 RUN \
