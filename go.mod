@@ -1,4 +1,4 @@
-module githubreview
+module github.com/i05nagai/githubreview
 
 go 1.24
 

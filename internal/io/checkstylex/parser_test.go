@@ -1,4 +1,4 @@
-package checkstyle
+package checkstylex
 
 import (
 	"strings"

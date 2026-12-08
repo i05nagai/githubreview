@@ -1,4 +1,4 @@
-package github
+package githubx
 
 // PR represents the fields we need from GET /repos/{owner}/{repo}/pulls/{number}.
 type PR struct {

@@ -1,4 +1,4 @@
-package cmd
+package githubx
 
 import (
 	"testing"
